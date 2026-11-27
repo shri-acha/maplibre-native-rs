@@ -1,0 +1,71 @@
+name: Windows WebGPU core
+
+on:
+  push:
+    branches: [build/windows-webgpu-core]
+    paths: [.github/workflows/windows-webgpu-core.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CORE_REVISION: a33d3f00fb9dbf9117ce18edd799aa0ca5bcce5b
+      WEBGPU_REVISION: 673658bc2bd70ec39fc55ebe6bb0173cf6d0a603
+      WEBGPU_SHA256: a483031c3fed05ea5dd1c74082a71676c46c5b2b820ccca10da515c033efc997
+      ASSET: maplibre-native-windows-x86_64-msvc-ffi-a33d3f00.tar.gz
+    steps:
+      - name: Initialize x64 MSVC
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Fetch the pinned MapLibre Native source and WebGPU header
+        run: |
+          git config --global core.longpaths true
+          git clone --branch "core-$env:CORE_REVISION" --depth 1 --recurse-submodules --shallow-submodules --jobs 8 https://github.com/maplibre/maplibre-native.git core
+          if ((git -C core rev-parse HEAD) -ne $env:CORE_REVISION) { throw 'Unexpected core revision' }
+          New-Item -ItemType Directory webgpu-header | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/webgpu-native/webgpu-headers/$env:WEBGPU_REVISION/webgpu.h" -OutFile webgpu-header/webgpu.h
+          if ((Get-FileHash webgpu-header/webgpu.h).Hash -ne $env:WEBGPU_SHA256) { throw 'WebGPU header checksum mismatch' }
+
+      - name: Compile the WebGPU FFI core
+        run: |
+          Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue
+          if (!$env:VCINSTALLDIR -or $env:VSCMD_ARG_TGT_ARCH -ne 'x64') { throw 'MSVC x64 environment is missing' }
+          cmake -S core -B core-build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release -DVCPKG_TARGET_TRIPLET=x64-windows `
+            -DMLN_WITH_WEBGPU=ON -DMLN_WEBGPU_IMPL_FFI=ON -DMLN_WEBGPU_IMPL_WGPU=ON `
+            "-DMLN_WEBGPU_IMPL_WEBGPU_HEADER_DIR=$PWD/webgpu-header" `
+            -DMLN_WITH_GLFW=OFF -DMLN_WITH_WERROR=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build core-build --target mbgl-core --parallel 4
+
+      - name: Package core libraries and matching headers
+        run: |
+          New-Item -ItemType Directory mln-core/lib, release | Out-Null
+          $vendor = 'core/platform/windows/vendor/vcpkg/installed/x64-windows'
+          Get-ChildItem core-build -Recurse -Filter '*.lib' |
+            Copy-Item -Destination mln-core/lib
+          Copy-Item "$vendor/lib/*.lib" mln-core/lib
+          if (!(Test-Path mln-core/lib/mbgl-core.lib)) { throw 'mbgl-core.lib was not built' }
+          Copy-Item core-build/webgpu-cpp, core/src -Recurse -Destination mln-core
+          tar -czf mln-core/maplibre-native-headers.tar.gz -C core include platform/default/include vendor/maplibre-native-base/include vendor/maplibre-native-base/deps/variant/include vendor/maplibre-native-base/deps/geometry.hpp/include vendor/maplibre-native-base/deps/geojson.hpp/include vendor/expected-lite/include
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          tar -czf "release/$env:ASSET" mln-core
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sha = (Get-FileHash "release/$env:ASSET").Hash.ToLowerInvariant()
+          "$sha  $env:ASSET" | Set-Content -Encoding ascii release/SHA256SUMS-windows-x86_64.txt
+          Get-Content release/SHA256SUMS-windows-x86_64.txt
+          Get-ChildItem mln-core/lib -Name
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-webgpu-core
+          path: release/
+          if-no-files-found: error
+          compression-level: 0
