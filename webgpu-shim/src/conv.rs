@@ -299,7 +299,7 @@ pub fn bind_group_layout_descriptor<'a>(
 
         entries.push(BindGroupLayoutEntry {
             binding: e.binding,
-            visibility: ShaderStages::from_bits_truncate(e.visibility as u32),
+            visibility: ShaderStages::from_bits_truncate(wgpu::wgt::ShaderStagesBits([e.visibility as u32, 0])),
             ty,
             count,
         });
@@ -312,7 +312,7 @@ pub fn buffer_descriptor<'a>(d: &'a WGPUBufferDescriptor) -> BufferDescriptor<'a
     BufferDescriptor {
         label: unsafe { string_view(d.label) },
         size: d.size,
-        usage: BufferUsages::from_bits_truncate(d.usage as u32),
+        usage: BufferUsages::from_bits_truncate(wgpu::wgt::BufferUsagesBits([d.usage as u32, 0])),
         mapped_at_creation: d.mappedAtCreation != 0,
     }
 }
@@ -328,6 +328,7 @@ pub fn texture_descriptor<'a>(d: &'a WGPUTextureDescriptor) -> TextureDescriptor
         mip_level_count: d.mipLevelCount,
         sample_count: d.sampleCount,
         dimension: map_texture_dimension(d.dimension),
+        texture_binding_view_dimension: None,
         format: map_texture_format(d.format),
         usage: TextureUsages::from_bits_truncate(d.usage as u32),
         view_formats: &[],
@@ -406,6 +407,7 @@ pub fn texture_view_descriptor<'a>(d: &'a WGPUTextureViewDescriptor) -> TextureV
             Some(map_texture_format(d.format))
         },
         dimension: map_texture_view_dimension(d.dimension),
+        swizzle: Default::default(),
         usage: if d.usage == WGPUTextureUsage_None {
             None
         } else {

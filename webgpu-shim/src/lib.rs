@@ -2386,6 +2386,7 @@ pub unsafe extern "C" fn wgpuTextureCreateView(
         label: None,
         format: None,
         dimension: None,
+        swizzle: Default::default(),
         usage: None,
         aspect: wgpu::TextureAspect::All,
         base_mip_level: 0,
